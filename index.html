@@ -715,6 +715,7 @@ header{position:relative}
 .legend i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:4px}
 .leaflet-popup-content{font-size:13px;line-height:1.4;margin:10px 12px}
 .leaflet-popup-content b{font-size:14px}
+.hint{background:rgba(255,255,255,.92);color:#222;padding:4px 8px;border-radius:4px;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.3)}
 .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .bar .road{font-weight:600;margin-right:auto}
 .bar .road small{display:block;font-weight:400;color:var(--mute);font-size:13px}
@@ -844,7 +845,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // ---- road map ----
-const road = L.map('roadmap', {zoomControl:true}); road.attributionControl.setPrefix(false); road.setView([40.758, -73.9855], 15);
+const road = L.map('roadmap', {zoomControl:true}); road.attributionControl.setPrefix(false); road.setView([41.8781, -87.6298], 15);
 // Street map: Esri World Street Map (no key). If its tiles fail, fall back to OpenStreetMap.
 let streetErrs = 0;
 const street = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
@@ -1009,7 +1010,7 @@ road.on('click', async e => {
   $('roadName').firstChild.textContent = 'Finding the road…';
   $('roadSub').textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
   let target = e.latlng, label = 'Clicked point', sub = 'No road found within 45 m, showing the exact spot';
-  roadLine.setLatLngs([]); segLayers.forEach(g => g.clearLayers());
+  roadLine.setLatLngs([]); segLayers.forEach(g => g.clearLayers()); fillIrisNext = false;
   try {
     const s = await snap(e.latlng);
     if (seq !== clickSeq) return;
@@ -1280,7 +1281,7 @@ async function loadOverlays(ll){
   if (seq !== ovSeq) return;
   if (st === null){ $('wzStatus').textContent = "Work zones: couldn't tell which state this is"; $('hpmsLine').innerHTML = '<span class="k">HPMS: couldn\'t tell which state this is</span>'; return; }
   lastOverlay = {ll, st}; loadHpms(ll, st, seq); loadWz(ll, st, seq);
-  if (st === 'IL') loadIris(ll, seq); else { $('irisLine').hidden = true; irisLayers.forEach(g => g.clearLayers()); }
+  if (st === 'IL') loadIris(ll, seq); else { fillIrisNext = false; $('irisLine').hidden = true; irisLayers.forEach(g => g.clearLayers()); }
 }
 
 // ---- Illinois IRIS roadway inventory (IDOT ArcGIS Online, "Roads2017" layer) ----
@@ -1322,6 +1323,7 @@ async function loadIris(ll, seq){
   $('irisLine').innerHTML = irisHtml(best.properties);
   irisLayers.forEach((g, i) => { if (i) g.addLayer(L.geoJSON(best, {style: {color: '#fff', weight: 2, opacity: .9}}).bindPopup(irisHtml(best.properties).replace(/<span class="k">/g, '<br><span class="k">'))); });
   $('irisInv').placeholder = best.properties.INVENTORY || 'INVENTORY';
+  if (fillIrisNext){ fillIrisNext = false; const p = best.properties; $('irisInv').value = p.INVENTORY || ''; $('irisBeg').value = sta(p.BEG_STA); $('irisEnd').value = sta(p.END_STA); $('irisMsg').textContent = 'Filled from the road you clicked'; }
 }
 function linesOf(g){ return !g ? [] : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []; }
 // cut a line (lon/lat coords) between fractions f0..f1 of its length
@@ -1394,6 +1396,57 @@ function toggle(id, groups, maps){
 }
 toggle('tgWz', wzLayers, overlayMaps); toggle('tgHpms', hpmsLayers, overlayMaps.slice(1));
 
+// ---- HPMS roads on the left map, always on, clickable (for picking a road without an INVENTORY id) ----
+let fillIrisNext = false;
+const roadHpms = L.layerGroup().addTo(road);
+const HPMS_MINZ = 14;
+const hpmsHint = L.control({position: 'bottomleft'});
+hpmsHint.onAdd = () => { const d = L.DomUtil.create('div', 'hint'); d.id = 'hpmsHint'; return d; };
+hpmsHint.addTo(road);
+let viewSeq = 0, viewTimer = null;
+async function loadViewHpms(){
+  const seq = ++viewSeq, z = road.getZoom(), hint = $('hpmsHint');
+  if (!$('tgHpms').checked){ roadHpms.clearLayers(); hint.hidden = true; return; }
+  if (z < HPMS_MINZ){ roadHpms.clearLayers(); hint.hidden = false; hint.textContent = 'Zoom in to see clickable HPMS roads'; return; }
+  const c = road.getCenter();
+  let st; try { st = await stateAt(c.lat, c.lng); } catch(e){ st = null; }
+  if (seq !== viewSeq) return;
+  if (!st){ roadHpms.clearLayers(); hint.hidden = false; hint.textContent = 'HPMS roads: US states only'; return; }
+  const b = road.getBounds(), px = (b.getEast() - b.getWest()) / road.getSize().x;
+  const qs = new URLSearchParams({where: '1=1', geometry: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(6)).join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+    outFields: 'route_id,routename,routenumber,f_system,aadt,through_lanes,speed_limit,year_last_construction,year_last_improvement,iri', outSR: '4326', maxAllowableOffset: px.toFixed(7), resultRecordCount: '2000', f: 'geojson'});
+  hint.hidden = false; hint.textContent = `Loading HPMS roads (${st})…`;
+  let gj = null, yr;
+  for (yr of [2024, 2023]){
+    try { const r = await fetch(`https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_${st}_${yr}/FeatureServer/0/query?` + qs); const j = await r.json(); if (j && j.features){ gj = j; break; } } catch(e){}
+  }
+  if (seq !== viewSeq) return;
+  roadHpms.clearLayers();
+  if (!gj){ hint.textContent = `Couldn't load HPMS roads for ${st}`; return; }
+  hint.textContent = `HPMS ${yr} roads: click one to compare`;
+  roadHpms.addLayer(L.geoJSON(gj, {
+    style: f => ({color: FCOL(f.properties.f_system), weight: f.properties.f_system <= 4 ? 5 : 3, opacity: .85}),
+    bubblingMouseEvents: false,
+    onEachFeature: (f, l) => {
+      l.on('mouseover', () => l.setStyle({weight: 8})); l.on('mouseout', () => l.setStyle({weight: f.properties.f_system <= 4 ? 5 : 3}));
+      l.on('click', e => pickHpms(f, e.latlng, yr));
+    }
+  }));
+}
+function pickHpms(f, at, yr){
+  const p = f.properties;
+  let best = {d: Infinity, lat: at.lat, lng: at.lng};
+  for (const line of linesOf(f.geometry)){ const n = nearestOnWay(line.map(c => ({lat: c[1], lon: c[0]})), at); if (n.d < best.d) best = n; }
+  const ll = L.latLng(best.lat, best.lng);
+  roadLine.setLatLngs(linesOf(f.geometry).map(line => line.map(c => [c[1], c[0]])));
+  segLayers.forEach(g => g.clearLayers());
+  fillIrisNext = true;
+  show(ll, p.routename || p.route_id || 'HPMS road', [FSYS[p.f_system], p.aadt != null ? Number(p.aadt).toLocaleString() + ' AADT' : '', `HPMS ${yr} segment`].filter(Boolean).join(' · '));
+}
+road.on('moveend', () => { clearTimeout(viewTimer); viewTimer = setTimeout(loadViewHpms, 500); });
+$('tgHpms').addEventListener('change', () => { $('tgHpms').checked ? roadHpms.addTo(road) : roadHpms.remove(); loadViewHpms(); });
+loadViewHpms();
+
 // ---- modes ----
 function mode(swipe){
   $('modePair').setAttribute('aria-pressed', !swipe); $('modeSwipe').setAttribute('aria-pressed', swipe);
@@ -1446,7 +1499,7 @@ $('selA').onchange = () => { setLayers(); if (lastOverlay) loadWz(lastOverlay.ll
 $('selB').onchange = $('selA').onchange;
 function initSelects(){ fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers(); }
 initSelects();
-mA.setView([40.758, -73.9855], 16); mS.setView([40.758, -73.9855], 16);
+mA.setView([41.8781, -87.6298], 16); mS.setView([41.8781, -87.6298], 16);
 fetch(CONFIG_URL).then(r => r.json()).then(cfg => {
   const list = [];
   for (const [id, v] of Object.entries(cfg)){
