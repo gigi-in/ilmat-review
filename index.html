@@ -826,9 +826,16 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>'
 
 // ---- road map ----
 const road = L.map('roadmap', {zoomControl:true}); road.attributionControl.setPrefix(false); road.setView([40.758, -73.9855], 15);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-  subdomains:'abcd', maxZoom:20, attribution:'&copy; OpenStreetMap contributors &copy; CARTO'
+// Street map: Esri World Street Map (no key). If its tiles fail, fall back to OpenStreetMap.
+let streetErrs = 0;
+const street = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom:20, maxNativeZoom:19, attribution:'Tiles &copy; Esri, HERE, Garmin, USGS, &copy; OpenStreetMap contributors'
 }).addTo(road);
+street.on('tileerror', () => {
+  if (++streetErrs !== 4) return;
+  road.removeLayer(street);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'&copy; OpenStreetMap contributors'}).addTo(road);
+});
 const roadLine = L.polyline([], {color:'#e4572e', weight:7, opacity:.75}).addTo(road);
 const icon = L.divIcon({className:'snap', html:'<svg width="22" height="22" viewBox="0 0 22 22"><circle cx="11" cy="11" r="8" fill="#fff"/><circle cx="11" cy="11" r="5" fill="#e4572e"/></svg>', iconSize:[22,22], iconAnchor:[11,11]});
 const roadPin = L.marker([0,0], {icon, interactive:false});
