@@ -715,7 +715,8 @@ header{position:relative}
 .legend i{display:inline-block;width:18px;height:4px;border-radius:2px;vertical-align:middle;margin-right:4px}
 .leaflet-popup-content{font-size:13px;line-height:1.4;margin:10px 12px}
 .leaflet-popup-content b{font-size:14px}
-.hint{background:rgba(255,255,255,.92);color:#222;padding:4px 8px;border-radius:4px;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.hint{background:rgba(255,255,255,.95);color:#222;padding:6px 10px;border-radius:4px;font-size:14px;font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.3);max-width:340px}
+.hint.bad{color:#b00020}
 .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .bar .road{font-weight:600;margin-right:auto}
 .bar .road small{display:block;font-weight:400;color:var(--mute);font-size:13px}
@@ -734,6 +735,7 @@ header{position:relative}
 .capdate{font-size:16px}
 .warn{color:#b35c00;font-weight:600}
 .ph select{padding:4px 6px;font-size:14px}
+.ph select.src{max-width:100%;font-size:14px}
 .ph select.yr{font-size:20px;font-weight:700;padding:2px 4px;letter-spacing:-.01em}
 .m{min-height:0}
 #swipe{position:absolute;inset:0;display:grid;grid-template-rows:auto 1fr}
@@ -803,11 +805,11 @@ header{position:relative}
   <div id="views">
    <div class="pair" id="pair">
     <div class="pane">
-     <div class="ph"><span class="dot" style="background:var(--a)"></span><select id="yrA" class="yr" aria-label="Earlier year"></select><select id="selA" aria-label="Earlier imagery release"></select><span class="cap" id="capA">Capture date: pick a road</span></div>
+     <div class="ph"><span class="dot" style="background:var(--a)"></span><select id="srcA" class="src" aria-label="Earlier imagery source"></select><select id="yrA" class="yr" aria-label="Earlier year"></select><select id="selA" aria-label="Earlier imagery release"></select><span class="cap" id="capA">Capture date: pick a road</span></div>
      <div class="m" id="mapA"></div>
     </div>
     <div class="pane">
-     <div class="ph"><span class="dot" style="background:var(--b)"></span><select id="yrB" class="yr" aria-label="Later year"></select><select id="selB" aria-label="Later imagery release"></select><span class="cap" id="capB">Capture date: pick a road</span></div>
+     <div class="ph"><span class="dot" style="background:var(--b)"></span><select id="srcB" class="src" aria-label="Later imagery source"></select><select id="yrB" class="yr" aria-label="Later year"></select><select id="selB" aria-label="Later imagery release"></select><span class="cap" id="capB">Capture date: pick a road</span></div>
      <div class="m" id="mapB"></div>
     </div>
    </div>
@@ -821,7 +823,7 @@ header{position:relative}
    </div>
    <div class="empty" id="empty"><div><strong>Click a road on the left map</strong>The click snaps to the nearest road and both years of satellite imagery open here, zoomed in on that spot.</div></div>
   </div>
-  <div class="note">Imagery: Esri World Imagery Wayback. A release date is when Esri published the mosaic; years and dates under each map are when that spot was actually photographed, and each year lists only photos taken that year at the clicked spot. Work zones (TX, MD, IL only) come from state WZDx feeds and, for Illinois, IDOT's construction and closure maps; they hold mostly recent and upcoming work, so earlier years show few zones; roads are FHWA HPMS 2024.</div>
+  <div class="note">Imagery: pick a source above each map. Esri World Imagery Wayback is listed by photo date; state orthos (Illinois 2025, Cook County, Maryland, Texas NAIP) give the flight year only; Sentinel-2 cloudless (EOX) is a 10 m yearly mosaic, free for non-commercial use. For Esri, years and dates under each map are when that spot was actually photographed, and each year lists only photos taken that year at the clicked spot. Work zones (TX, MD, IL only) come from state WZDx feeds and, for Illinois, IDOT's construction and closure maps; they hold mostly recent and upcoming work, so earlier years show few zones; roads are FHWA HPMS 2024.</div>
  </section>
 </main>
 <script>/* @preserve
@@ -867,6 +869,66 @@ const mA = L.map('mapA', {...opts, attributionControl:false}), mB = L.map('mapB'
 const mS = L.map('swipeMap', opts);
 mB.attributionControl.setPrefix(false); mS.attributionControl.setPrefix(false);
 const tl = id => L.tileLayer(TILE(id), {maxZoom:MAXZ, maxNativeZoom:MAXZ, attribution:ATTR});
+
+// ---- other imagery sources (choose per map) ----
+// ArcGIS ImageServer/MapServer export, requested as 512px Web Mercator tiles
+const MERC = 20037508.342789244;
+const ExportLayer = L.TileLayer.extend({
+  getTileUrl(c){
+    const o = this.options, sz = o.tileSize;
+    // c.z is the map zoom; a 512px tile covers twice the ground of a 256px one
+    const span = 2 * MERC * (sz / 256) / Math.pow(2, c.z), x0 = -MERC + c.x * span, y1 = MERC - c.y * span;
+    const bbox = [x0, y1 - span, x0 + span, y1].map(v => v.toFixed(2)).join(',');
+    return o.image ? `${o.svc}/exportImage?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=${sz},${sz}&format=jpgpng&bandIds=0,1,2&f=image`
+                   : `${o.svc}/export?bbox=${bbox}&bboxSR=3857&imageSR=3857&size=${sz},${sz}&format=jpg&transparent=false&f=image`;
+  }
+});
+const expLayer = (svc, image, attribution) => new ExportLayer('', {svc, image, tileSize: 512, maxZoom: MAXZ, attribution});
+const inBox = (s, w, n, e) => ll => ll.lat >= s && ll.lat <= n && ll.lng >= w && ll.lng <= e;
+// Illinois 2025 statewide orthos come in eight blocks (extents read from each ISGS service)
+const IL_BLOCKS = [['IL_Blk1_East_2025', 40.93, -89.20, 42.52, -87.51], ['IL_Blk1_West_2025', 40.93, -91.11, 42.52, -88.93], ['IL_Blk2_East_2025', 39.93, -89.29, 40.94, -87.52], ['IL_Blk2_West_2025', 39.93, -91.52, 40.94, -88.93],
+  ['IL_Blk3_East_2025', 38.96, -89.28, 39.94, -87.50], ['IL_Blk3_West_2025', 38.96, -91.46, 39.94, -89.02], ['IL_Blk4_East_2025', 37.06, -89.28, 38.97, -87.49], ['IL_Blk4_West_2025', 36.96, -90.68, 38.97, -88.92]];
+const ilBlock = ll => (IL_BLOCKS.find(b => inBox(b[1], b[2], b[3], b[4])(ll)) || [])[0];
+// Maryland six-inch: flown by region (2023 southern Western Shore, 2024 Eastern Shore, 2025 northern Western Shore); year here is a best guess from location
+const mdYear = ll => ll.lng > -76.25 ? 2024 : ll.lat > 39.2 ? 2025 : 2023;
+const EOX = y => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-${y}_3857/default/g/{z}/{y}/{x}.jpg`;
+const EXTRA = [
+  {id: 'il2025', name: 'Illinois 2025 statewide ortho (ISGS, 15 cm)', ok: (ll, st) => st === 'IL' && ilBlock(ll), year: () => 2025, res: '0.15 m',
+    make: ll => expLayer(`https://data.isgs.illinois.edu/arcgis/rest/services/Imagery/${ilBlock(ll)}/ImageServer`, true, 'Imagery: Illinois State Geological Survey'), note: 'flown 2025, exact date not published'},
+  {id: 'cook2024', name: 'Cook County 2024 ortho (15 cm)', ok: inBox(41.46, -88.27, 42.16, -87.52), year: () => 2024, res: '0.15 m',
+    make: () => expLayer('https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2024/ImageServer', true, 'Imagery: Cook County GIS'), note: 'flown 2024, exact date not published'},
+  {id: 'cook2023', name: 'Cook County 2023 ortho (15 cm)', ok: inBox(41.46, -88.27, 42.16, -87.52), year: () => 2023, res: '0.15 m',
+    make: () => expLayer('https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2023/ImageServer', true, 'Imagery: Cook County GIS'), note: 'flown 2023, exact date not published'},
+  {id: 'md6in', name: 'Maryland six-inch 2023–2025 (iMAP)', ok: (ll, st) => st === 'MD', year: mdYear, res: '0.15 m',
+    make: () => expLayer('https://mdgeodata.md.gov/imagery/rest/services/SixInch/SixInchImagery2023_2024_2025/MapServer', false, 'Imagery: Maryland iMAP'), note: 'year guessed from region: 2023 southern Western Shore, 2024 Eastern Shore, 2025 northern Western Shore'},
+  {id: 'mdnaip23', name: 'Maryland NAIP 2023 (60 cm)', ok: (ll, st) => st === 'MD', year: () => 2023, res: '0.6 m',
+    make: () => expLayer('https://mdgeodata.md.gov/imagery/rest/services/NAIP/MD_NAIPImagery/MapServer', false, 'Imagery: USDA NAIP via Maryland iMAP'), note: 'flown summer 2023'},
+  {id: 'txnaip22', name: 'Texas NAIP 2022 (TxGIO, 60 cm)', ok: (ll, st) => st === 'TX', year: () => 2022, res: '0.6 m',
+    make: () => expLayer('https://imagery.geographic.texas.gov/server/rest/services/NAIP/NAIP22_NCCIR_60cm/ImageServer', true, 'Imagery: USDA NAIP via TxGIO'), note: 'flown May–Sept 2022'},
+  {id: 'txnaip20', name: 'Texas NAIP 2020 (TxGIO, 60 cm)', ok: (ll, st) => st === 'TX', year: () => 2020, res: '0.6 m',
+    make: () => expLayer('https://imagery.geographic.texas.gov/server/rest/services/NAIP/NAIP20_NCCIR_60cm/ImageServer', true, 'Imagery: USDA NAIP via TxGIO'), note: 'flown 2020'},
+  ...[2024, 2023, 2022, 2021, 2020].map(y => ({id: 's2_' + y, name: `Sentinel-2 cloudless ${y} (EOX, 10 m)`, ok: () => true, year: () => y, res: '10 m',
+    make: () => L.tileLayer(EOX(y), {maxZoom: MAXZ, maxNativeZoom: 14, attribution: `<a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data ${y})`}),
+    note: `whole-year cloud-free mosaic of ${y}, about 10 m per pixel, free for non-commercial use`}))
+];
+let extraHere = [];
+function srcOf(side){ const v = $(side === 'A' ? 'srcA' : 'srcB').value; return v && v !== 'esri' ? EXTRA.find(x => x.id === v) : null; }
+function fillSources(ll, st){
+  extraHere = ll ? EXTRA.filter(x => { try { return !!x.ok(ll, st); } catch(e){ return false; } }) : [];
+  for (const side of ['A', 'B']){
+    const sel = $('src' + side), cur = sel.value;
+    sel.innerHTML = '<option value="esri">Esri satellite, by photo date</option>' + extraHere.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
+    sel.value = extraHere.some(x => x.id === cur) ? cur : 'esri';
+  }
+  srcChanged();
+}
+function srcChanged(){
+  for (const side of ['A', 'B']){ const x = srcOf(side); $('yr' + side).hidden = !!x; $('sel' + side).hidden = !!x; }
+  labelYears(); setLayers();
+  if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq);
+}
+function sideYear(side){ const x = srcOf(side); return x ? x.year(point ? L.latLng(point[0], point[1]) : road.getCenter()) : +(side === 'A' ? yrA() : yrB()); }
+
 let layA, layB, laySA, laySB;
 const pins = [mA, mB, mS].map(m => L.marker([0,0], {icon, interactive:false}));
 
@@ -891,11 +953,13 @@ function fillSelect(sel, y){
 function rel(id){ return releases.find(r => r.id == id); }
 function capOf(id){ return caps ? caps.find(c => c.id == id) : null; }
 function setLayers(){
-  const a = $('selA').value, b = $('selB').value;
+  const a = $('selA').value, b = $('selB').value, xa = srcOf('A'), xb = srcOf('B');
+  const here = point ? L.latLng(point[0], point[1]) : road.getCenter();
+  const mk = (x, id) => x ? x.make(here) : id ? tl(id) : null;
   if (layA) mA.removeLayer(layA); if (layB) mB.removeLayer(layB);
   if (laySA) mS.removeLayer(laySA); if (laySB) mS.removeLayer(laySB);
-  layA = a ? tl(a).addTo(mA) : null; layB = b ? tl(b).addTo(mB) : null;
-  laySA = a ? tl(a).addTo(mS) : null; laySB = b ? tl(b).addTo(mS) : null;
+  layA = mk(xa, a); layB = mk(xb, b); laySA = mk(xa, a); laySB = mk(xb, b);
+  [[layA, mA], [layB, mB], [laySA, mS], [laySB, mS]].forEach(([l, m]) => l && l.addTo(m));
   if (laySB) laySB.on('load tileload', clip);
   clip();
   renderCaps();
@@ -934,9 +998,11 @@ function capHtml(c){
   return `Photographed <b class="capdate">${esc(c.cap)}</b>${c.src ? ' · ' + esc(c.src) : ''}${c.res ? ' · ' + esc((+c.res).toFixed(2)) + ' m/px' : ''} <span class="k">(Esri release ${esc(c.rel)})</span>`;
 }
 function renderCaps(){
-  const sides = [[$('selA'), $('capA'), $('capSA'), yrA(), 0], [$('selB'), $('capB'), $('capSB'), yrB(), 1]];
-  for (const [sel, cap, capS, yr, i] of sides){
-    let h;
+  const sides = [[$('selA'), $('capA'), $('capSA'), yrA(), 0, 'A'], [$('selB'), $('capB'), $('capSB'), yrB(), 1, 'B']];
+  for (const [sel, cap, capS, yr0, i, side] of sides){
+    let h, yr = yr0;
+    const x = srcOf(side);
+    if (x){ yr = sideYear(side); h = `<b class="capdate">${esc(yr)}</b> · ${esc(x.res)} per pixel · <span class="k">${esc(x.note)}</span>`; cap.innerHTML = h; capS.innerHTML = `<b>${esc(yr)}</b>: ${esc(x.name)}`; continue; }
     if (!point) h = 'Pick a road to find photo dates';
     else if (scanning) h = 'Finding photo dates at this spot…';
     else if (caps){ const c = capOf(sel.value); h = c ? capHtml(c) : `<b>No imagery photographed in ${esc(yr)} at this spot.</b> Pick another year.`; }
@@ -963,7 +1029,7 @@ async function scanCaptures(ll){
   list.forEach((r, i) => { const inf = out[i]; if (inf && inf.date && /^\d{4}/.test(inf.date) && !seen.has(inf.date)) seen.set(inf.date, {id: r.id, rel: r.date, cap: inf.date, src: inf.src, res: inf.res}); });
   scanning = false;
   caps = seen.size ? [...seen.values()] : null;
-  fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers();
+  fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); resolveDistinct(); srcChanged();
   if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq);
 }
 // ---- snapping to roads via OpenStreetMap / Overpass ----
@@ -1179,7 +1245,7 @@ async function loadWz(ll, st, seq){
   }
   // Year window: started by the end of the later year, and not finished before the earlier year began
   // Window: from the earlier photo's capture date to the later photo's capture date (falls back to whole years)
-  const ya = +yrA(), yb = +yrB(), ca = capOf($('selA').value), cb = capOf($('selB').value);
+  const ya = sideYear('A'), yb = sideYear('B'), ca = srcOf('A') ? null : capOf($('selA').value), cb = srcOf('B') ? null : capOf($('selB').value);
   const winStart = ca ? new Date(ca.cap + 'T00:00:00') : new Date(ya, 0, 1);
   const winEnd = cb ? new Date(new Date(cb.cap + 'T00:00:00').getTime() + day) : new Date(yb + 1, 0, 1);
   const inYears = w => (!w.start || w.start < winEnd) && (!w.end || w.end >= winStart);
@@ -1280,7 +1346,7 @@ async function loadOverlays(ll){
   try { st = await stateAt(ll.lat, ll.lng); } catch(e){ st = null; }
   if (seq !== ovSeq) return;
   if (st === null){ $('wzStatus').textContent = "Work zones: couldn't tell which state this is"; $('hpmsLine').innerHTML = '<span class="k">HPMS: couldn\'t tell which state this is</span>'; return; }
-  lastOverlay = {ll, st}; loadHpms(ll, st, seq); loadWz(ll, st, seq);
+  lastOverlay = {ll, st}; fillSources(ll, st); loadHpms(ll, st, seq); loadWz(ll, st, seq);
   if (st === 'IL') loadIris(ll, seq); else { fillIrisNext = false; $('irisLine').hidden = true; irisLayers.forEach(g => g.clearLayers()); }
 }
 
@@ -1399,8 +1465,9 @@ toggle('tgWz', wzLayers, overlayMaps); toggle('tgHpms', hpmsLayers, overlayMaps.
 // ---- HPMS roads on the left map, always on, clickable (for picking a road without an INVENTORY id) ----
 let fillIrisNext = false;
 const roadHpms = L.layerGroup().addTo(road);
-const HPMS_MINZ = 14;
-const hpmsHint = L.control({position: 'bottomleft'});
+const HPMS_MINZ = 11; // 11-12: interstates and arterials, 13-14: + collectors, 15+: all roads
+const hpmsMaxClass = z => z >= 15 ? 7 : z >= 13 ? 5 : 4;
+const hpmsHint = L.control({position: 'topright'});
 hpmsHint.onAdd = () => { const d = L.DomUtil.create('div', 'hint'); d.id = 'hpmsHint'; return d; };
 hpmsHint.addTo(road);
 let viewSeq = 0, viewTimer = null;
@@ -1408,22 +1475,31 @@ async function loadViewHpms(){
   const seq = ++viewSeq, z = road.getZoom(), hint = $('hpmsHint');
   if (!$('tgHpms').checked){ roadHpms.clearLayers(); hint.hidden = true; return; }
   if (z < HPMS_MINZ){ roadHpms.clearLayers(); hint.hidden = false; hint.textContent = 'Zoom in to see clickable HPMS roads'; return; }
+  const maxC = hpmsMaxClass(z);
   const c = road.getCenter();
   let st; try { st = await stateAt(c.lat, c.lng); } catch(e){ st = null; }
   if (seq !== viewSeq) return;
   if (!st){ roadHpms.clearLayers(); hint.hidden = false; hint.textContent = 'HPMS roads: US states only'; return; }
   const b = road.getBounds(), px = (b.getEast() - b.getWest()) / road.getSize().x;
-  const qs = new URLSearchParams({where: '1=1', geometry: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(6)).join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
+  const qs = new URLSearchParams({where: `f_system<=${maxC}`, geometry: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].map(v => v.toFixed(6)).join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects',
     outFields: 'route_id,routename,routenumber,f_system,aadt,through_lanes,speed_limit,year_last_construction,year_last_improvement,iri', outSR: '4326', maxAllowableOffset: px.toFixed(7), resultRecordCount: '2000', f: 'geojson'});
   hint.hidden = false; hint.textContent = `Loading HPMS roads (${st})…`;
-  let gj = null, yr;
+  let gj = null, yr, err = '';
   for (yr of [2024, 2023]){
-    try { const r = await fetch(`https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_${st}_${yr}/FeatureServer/0/query?` + qs); const j = await r.json(); if (j && j.features){ gj = j; break; } } catch(e){}
+    try {
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 20000);
+      const r = await fetch(`https://geo.dot.gov/server/rest/services/Hosted/HPMS_FULL_${st}_${yr}/FeatureServer/0/query?` + qs, {signal: ctl.signal}); clearTimeout(t);
+      const j = await r.json();
+      if (j && j.features){ gj = j; break; }
+      err = (j && j.error && (j.error.message || j.error.code)) || `HTTP ${r.status}`;
+    } catch(e){ err = e.name === 'AbortError' ? 'timed out' : 'blocked or offline (' + (e.message || e) + ')'; }
   }
   if (seq !== viewSeq) return;
   roadHpms.clearLayers();
-  if (!gj){ hint.textContent = `Couldn't load HPMS roads for ${st}`; return; }
-  hint.textContent = `HPMS ${yr} roads: click one to compare`;
+  if (!gj){ hint.textContent = `Couldn't load HPMS roads for ${st}: ${err}. Clicking any road on the map still works.`; hint.classList.add('bad'); return; }
+  hint.classList.remove('bad');
+  const what = maxC >= 7 ? 'all roads' : maxC >= 5 ? 'interstates to collectors; zoom in for local roads' : 'interstates and arterials; zoom in to see more roads';
+  hint.textContent = `HPMS ${yr}: ${gj.features.length} segments (${what}). Click one to compare.` + (gj.exceededTransferLimit || gj.properties && gj.properties.exceededTransferLimit ? ' Some not shown, zoom in.' : '');
   roadHpms.addLayer(L.geoJSON(gj, {
     style: f => ({color: FCOL(f.properties.f_system), weight: f.properties.f_system <= 4 ? 5 : 3, opacity: .85}),
     bubblingMouseEvents: false,
@@ -1484,20 +1560,41 @@ function fillYears(){
   $('yrA').value = a; $('yrB').value = b;
 }
 function labelYears(){
-  const a = yrA(), b = yrB();
+  const a = sideYear('A'), b = sideYear('B');
   $('title').textContent = `Road imagery, ${a} vs ${b}`; $('tagA').textContent = a; $('tagB').textContent = b;
 }
 function yearsChanged(){
   if (+$('yrA').value > +$('yrB').value){ const t = $('yrA').value; $('yrA').value = $('yrB').value; $('yrB').value = t; }
   wantA = $('yrA').value; wantB = $('yrB').value; capNote = ['', ''];
   fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB());
+  resolveDistinct(true);
   labelYears(); setLayers();
   if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq);
 }
+// Never compare a photo with itself. If the later year has no Esri photo, first try another source flown that year;
+// if both sides still land on the same capture, move the earlier side to the previous distinct photo.
+function resolveDistinct(userPicked){
+  if (!caps) return;
+  const here = point ? L.latLng(point[0], point[1]) : road.getCenter();
+  if (!userPicked && !srcOf('B') && yrB() !== wantB){
+    const alt = extraHere.find(x => String(x.year(here)) === String(wantB) && !x.id.startsWith('s2_'));
+    if (alt){ $('srcB').value = alt.id; capNote[1] = `No Esri photo from ${wantB} here, so this side uses ${alt.name}.`; }
+  }
+  if (!srcOf('A') && !srcOf('B') && $('selA').value && $('selA').value === $('selB').value){
+    const cb = capOf($('selB').value);
+    const older = caps.filter(c => c.cap < cb.cap).sort((a, b) => b.cap.localeCompare(a.cap))[0];
+    if (older){
+      $('yrA').value = older.cap.slice(0, 4); fillSelect($('selA'), yrA()); $('selA').value = older.id;
+      capNote[0] = `Same photo as the other side, so this side uses the previous photo instead.`;
+    } else capNote[0] = 'Esri has only this one photo here. Try another source in the menu.';
+  }
+  // the same check when the later side switched to another source: if both are now Esri and identical it was handled above
+}
 $('yrA').onchange = yearsChanged; $('yrB').onchange = yearsChanged;
+$('srcA').onchange = srcChanged; $('srcB').onchange = srcChanged;
 $('selA').onchange = () => { setLayers(); if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq); };
 $('selB').onchange = $('selA').onchange;
-function initSelects(){ fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers(); }
+function initSelects(){ if (!$('srcA').options.length){ $('srcA').innerHTML = $('srcB').innerHTML = '<option value="esri">Esri satellite, by photo date</option>'; } fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers(); }
 initSelects();
 mA.setView([41.8781, -87.6298], 16); mS.setView([41.8781, -87.6298], 16);
 fetch(CONFIG_URL).then(r => r.json()).then(cfg => {
