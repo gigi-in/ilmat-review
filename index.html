@@ -698,7 +698,12 @@ header{position:relative}
 #info .row{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
 #info label{display:inline-flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
 #info .k{color:var(--mute);font-size:13px}
-#hpmsLine b{font-weight:600}
+#hpmsLine b,#irisLine b{font-weight:600}
+#irisForm input{padding:5px 8px;font-size:15px;width:84px}
+#irisForm #irisInv{width:150px}
+#info{max-height:36vh;overflow:auto}
+@media (max-width:820px){#info{max-height:none}}
+#irisForm button{padding:5px 12px}
 #wzList{max-height:150px;overflow:auto;display:grid;gap:2px}
 .wz{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:baseline;text-align:left;background:none;border:0;border-left:4px solid #f2a20c;border-radius:0;padding:4px 8px;font-size:14px}
 .wz.closed{border-left-color:#d7191c}
@@ -776,6 +781,15 @@ header{position:relative}
     <label><input type="checkbox" id="tgHpms" checked> HPMS 2024 roads</label>
     <span class="legend"><span><i style="background:#d7191c"></i>Road closed</span><span><i style="background:#f2a20c"></i>Lanes affected</span><span><i style="background:#7b3294"></i>Interstate/freeway</span><span><i style="background:#1a9fd6"></i>Arterial</span><span><i style="background:#9adf8e"></i>Collector/local</span></span>
    </div>
+   <form class="row" id="irisForm" autocomplete="off">
+    <span class="k">Illinois IRIS segment</span>
+    <input id="irisInv" placeholder="INVENTORY" aria-label="IRIS INVENTORY" size="15">
+    <input id="irisBeg" placeholder="BEG_STA" aria-label="Begin station" inputmode="decimal" size="7">
+    <input id="irisEnd" placeholder="END_STA" aria-label="End station" inputmode="decimal" size="7">
+    <button type="submit">Find</button>
+    <span class="k" id="irisMsg"></span>
+   </form>
+   <div class="row" id="irisLine" hidden></div>
    <div class="row" id="hpmsLine"><span class="k">HPMS: pick a road to see traffic, lanes and speed limit</span></div>
    <div class="row"><span class="k" id="wzStatus">Work zones: pick a road</span></div>
    <div id="wzList"></div>
@@ -960,7 +974,7 @@ road.on('click', async e => {
   $('roadName').firstChild.textContent = 'Finding the road…';
   $('roadSub').textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
   let target = e.latlng, label = 'Clicked point', sub = 'No road found within 45 m, showing the exact spot';
-  roadLine.setLatLngs([]);
+  roadLine.setLatLngs([]); segLayers.forEach(g => g.clearLayers());
   try {
     const s = await snap(e.latlng);
     if (seq !== clickSeq) return;
@@ -978,15 +992,17 @@ road.on('click', async e => {
   show(target, label, sub);
 });
 
-function show(ll, label, sub){
+function show(ll, label, sub, bounds){
   point = [ll.lat, ll.lng];
   $('roadName').firstChild.textContent = label;
   $('roadSub').textContent = sub + ` · ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
   roadPin.setLatLng(ll).addTo(road);
   $('empty').hidden = true;
   [mA, mB, mS].forEach((m, i) => { m.invalidateSize(); pins[i].setLatLng(ll).addTo(m); });
-  syncing = true; mA.setView(ll, CLOSE_Z, {animate:false}); mB.setView(ll, CLOSE_Z, {animate:false}); syncing = false;
-  mS.setView(ll, CLOSE_Z, {animate:false});
+  syncing = true;
+  if (bounds){ mA.fitBounds(bounds, {maxZoom:CLOSE_Z, padding:[30,30], animate:false}); mB.setView(mA.getCenter(), mA.getZoom(), {animate:false}); mS.fitBounds(bounds, {maxZoom:CLOSE_Z, padding:[30,30], animate:false}); }
+  else { mA.setView(ll, CLOSE_Z, {animate:false}); mB.setView(ll, CLOSE_Z, {animate:false}); mS.setView(ll, CLOSE_Z, {animate:false}); }
+  syncing = false;
   clip(); lookupDates(); loadOverlays(ll);
   try { history.replaceState(null, '', `#${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}`); } catch(e){}
 }
@@ -1021,8 +1037,8 @@ const KEYED = {CO:'Colorado DOT',VA:'Virginia DOT',PA:'PA Turnpike',TX:'TxDOT st
 // Feeds that take a free API key in the URL. Signup links are from the USDOT WZDx Feed Registry.
 const REG = 'https://catalog.data.gov/dataset/work-zone-data-exchange-wzdx-feed-registry';
 const KEY_FEEDS = [
-  {id:'il_idot', st:'IL', name:'Illinois DOT (IDOT)', url:'https://wzad-idot.illinois.gov/cwz/01.00?api_key={key}', signup:'https://wzad-idot.illinois.gov/cwz/api-key/'},
-  {id:'il_tollway', st:'IL', name:'Illinois Tollway', url:'https://tims2go.tollway.state.il.us/wzdx/v4.2?api_key={key}', signup:'https://tims2go.tollway.state.il.us/'},
+  {id:'il_idot', st:'IL', name:'Illinois DOT (IDOT)', url:'https://transportal.cee.wisc.edu/services/idot/wzad/cwz/01.00?api_key={key}', signup:'https://transportal.cee.wisc.edu/services/idot/wzad/cwz/api-key/'},
+  {id:'il_tollway', st:'IL', name:'Illinois Tollway (optional, no public signup)', url:'https://tims2go.tollway.state.il.us/wzdx/v4.2?api_key={key}', signup:'https://www.illinoistollway.com/contact-us', linkText:'Ask the Tollway'},
   {id:'co_cdot', st:'CO', name:'Colorado DOT', url:'https://data.cotrip.org/api/v1/wzdx?apiKey={key}', signup:REG},
   {id:'oh_odot', st:'OH', name:'Ohio DOT (OHGO)', url:'https://publicapi.ohgo.com/api/work-zones/wzdx/4.2?api-key={key}', signup:REG},
   {id:'tx_txdot', st:'TX', name:'TxDOT (DriveTexas)', url:'https://api.drivetexas.org/api/conditions.wzdx.geojson?key={key}', signup:REG},
@@ -1032,7 +1048,7 @@ const KEY_FEEDS = [
 ];
 function getKey(id){ try { return localStorage.getItem('wzkey_' + id) || ''; } catch(e){ return ''; } }
 function setKey(id, v){ try { v ? localStorage.setItem('wzkey_' + id, v) : localStorage.removeItem('wzkey_' + id); return true; } catch(e){ return false; } }
-$('keyRows').innerHTML = KEY_FEEDS.map(f => `<div class="krow"><label for="key_${f.id}">${esc(f.name)} <a href="${f.signup}" target="_blank" rel="noopener">${f.signup === REG ? 'Find signup in registry' : 'Get a key'}</a></label><input id="key_${f.id}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></div>`).join('');
+$('keyRows').innerHTML = KEY_FEEDS.map(f => `<div class="krow"><label for="key_${f.id}">${esc(f.name)} <a href="${f.signup}" target="_blank" rel="noopener">${f.linkText || (f.signup === REG ? 'Find signup in registry' : 'Get a key')}</a></label><input id="key_${f.id}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></div>`).join('');
 function openKeys(open){
   $('keys').hidden = !open; $('keysBtn').setAttribute('aria-expanded', open); $('keysMsg').textContent = '';
   if (open) KEY_FEEDS.forEach(f => { $('key_' + f.id).value = getKey(f.id); });
@@ -1121,7 +1137,7 @@ async function loadWz(ll, st, seq){
   const feeds = (WZDX[st] || []).concat(keyedHere.filter(f => getKey(f.id)).map(f => f.url.replace('{key}', encodeURIComponent(getKey(f.id)))));
   if (!feeds.length){
     $('wzStatus').textContent = st === '' ? 'Work zones: only US states are covered' :
-      keyedHere.length ? `Work zones: ${keyedHere.map(f => f.name).join(' and ')} need an API key. Add it under "API keys" at the top.` :
+      keyedHere.length ? `Work zones: ${keyedHere.filter(f => !/optional/.test(f.name)).map(f => f.name).join(' and ')} needs an API key. Add it under "API keys" at the top.` :
       KEYED[st] ? `Work zones: ${KEYED[st]} publishes a feed, but it needs a key this app can't use yet` : `Work zones: no public feed for ${st || 'this area'} in the USDOT registry`;
     return;
   }
@@ -1210,7 +1226,108 @@ async function loadOverlays(ll){
   if (seq !== ovSeq) return;
   if (st === null){ $('wzStatus').textContent = "Work zones: couldn't tell which state this is"; $('hpmsLine').innerHTML = '<span class="k">HPMS: couldn\'t tell which state this is</span>'; return; }
   loadHpms(ll, st, seq); loadWz(ll, st, seq);
+  if (st === 'IL') loadIris(ll, seq); else { $('irisLine').hidden = true; irisLayers.forEach(g => g.clearLayers()); }
 }
+
+// ---- Illinois IRIS roadway inventory (IDOT ArcGIS Online, "Roads2017" layer) ----
+const IRIS_URL = 'https://services2.arcgis.com/aIrBD8yn1TDTEXoz/ArcGIS/rest/services/Roads2017/FeatureServer/0/query';
+const IRIS_FIELDS = 'INVENTORY,BEG_STA,END_STA,ROAD_NAME,MARKED_RT,FC_NAME,AADT,AADT_YR,LNS,SURF_TYP,SURF_YR,SP_LIM,LN_WTH,COUNTY_NAM,MUNI_NAME,DIST,HPMS_SECT';
+const irisLayers = overlayMaps.map(m => L.layerGroup().addTo(m));
+const segLayers = overlayMaps.map(m => L.layerGroup().addTo(m));
+async function irisQuery(params){
+  const qs = new URLSearchParams({outFields: IRIS_FIELDS, outSR: '4326', f: 'geojson', ...params});
+  const r = await fetch(IRIS_URL + '?' + qs.toString());
+  const j = await r.json(); if (j.error) throw new Error(j.error.message || 'query failed');
+  return j.features || [];
+}
+const sta = v => v == null ? '' : (+v).toFixed(2);
+function irisHtml(p){
+  const bits = [
+    ['Stations', `${sta(p.BEG_STA)} to ${sta(p.END_STA)}`],
+    p.MARKED_RT && p.MARKED_RT.trim() && ['Marked route', p.MARKED_RT.trim()],
+    p.FC_NAME && ['Class', p.FC_NAME],
+    p.AADT != null && ['AADT', Number(p.AADT).toLocaleString() + (p.AADT_YR ? ` (${p.AADT_YR})` : '')],
+    p.LNS != null && ['Lanes', p.LNS],
+    p.SP_LIM && String(p.SP_LIM).trim() && ['Speed limit', String(p.SP_LIM).trim() + ' mph'],
+    p.SURF_TYP != null && ['Surface code', p.SURF_TYP + (p.SURF_YR ? `, laid ${p.SURF_YR}` : '')],
+    (p.MUNI_NAME || p.COUNTY_NAM) && ['Place', [p.MUNI_NAME, p.COUNTY_NAM].filter(Boolean).join(', ')]
+  ].filter(Boolean);
+  return `<span class="k">IRIS (IDOT, 2017)</span> <b>${esc(p.INVENTORY)}</b> <b>${esc(p.ROAD_NAME || '')}</b>` + bits.map(([k, v]) => ` <span class="k">${esc(k)}</span> <b>${esc(v)}</b>`).join('');
+}
+async function loadIris(ll, seq){
+  irisLayers.forEach(g => g.clearLayers());
+  $('irisLine').hidden = false; $('irisLine').innerHTML = '<span class="k">IRIS: loading…</span>';
+  const d = 0.0006, dl = d / Math.cos(ll.lat * Math.PI / 180);
+  let feats;
+  try { feats = await irisQuery({where: '1=1', geometry: [ll.lng - dl, ll.lat - d, ll.lng + dl, ll.lat + d].join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects'}); }
+  catch(e){ if (seq === ovSeq) $('irisLine').innerHTML = "<span class=\"k\">IRIS: couldn't reach IDOT's roadway service</span>"; return; }
+  if (seq !== ovSeq) return;
+  let best = null, bd = Infinity;
+  for (const f of feats){ for (const line of linesOf(f.geometry)){ const n = nearestOnWay(line.map(c => ({lat: c[1], lon: c[0]})), ll); if (n.d < bd){ bd = n.d; best = f; } } }
+  if (!best){ $('irisLine').innerHTML = '<span class="k">IRIS: no state-inventoried road at this spot</span>'; return; }
+  $('irisLine').innerHTML = irisHtml(best.properties);
+  irisLayers.forEach((g, i) => { if (i) g.addLayer(L.geoJSON(best, {style: {color: '#fff', weight: 2, opacity: .9}}).bindPopup(irisHtml(best.properties).replace(/<span class="k">/g, '<br><span class="k">'))); });
+  $('irisInv').placeholder = best.properties.INVENTORY || 'INVENTORY';
+}
+function linesOf(g){ return !g ? [] : g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []; }
+// cut a line (lon/lat coords) between fractions f0..f1 of its length
+function cutLine(coords, f0, f1){
+  const seg = []; let total = 0;
+  for (let i = 1; i < coords.length; i++){ const d = L.latLng(coords[i-1][1], coords[i-1][0]).distanceTo(L.latLng(coords[i][1], coords[i][0])); seg.push(d); total += d; }
+  if (!total) return coords.map(c => [c[1], c[0]]);
+  const a = f0 * total, b = f1 * total, out = []; let acc = 0;
+  const at = (i, t) => [coords[i][1] + (coords[i+1][1] - coords[i][1]) * t, coords[i][0] + (coords[i+1][0] - coords[i][0]) * t];
+  for (let i = 0; i < seg.length; i++){
+    const s0 = acc, s1 = acc + seg[i];
+    if (s1 >= a && s0 <= b){
+      if (!out.length) out.push(at(i, seg[i] ? Math.max(0, (a - s0) / seg[i]) : 0));
+      if (s1 <= b) out.push([coords[i+1][1], coords[i+1][0]]); else { out.push(at(i, (b - s0) / seg[i])); break; }
+    }
+    acc = s1;
+  }
+  return out;
+}
+function splitPaste(){
+  const parts = $('irisInv').value.trim().split(/[\t,;]+|\s{2,}|\s+(?=-?\d+(?:\.\d+)?(?:\s|$))/).filter(Boolean);
+  if (parts.length >= 3){ $('irisInv').value = parts[0]; $('irisBeg').value = parts[1]; $('irisEnd').value = parts[2]; }
+}
+$('irisInv').addEventListener('paste', () => setTimeout(splitPaste, 0));
+$('irisForm').addEventListener('submit', async e => {
+  e.preventDefault(); splitPaste();
+  const inv = $('irisInv').value.trim(), b = parseFloat($('irisBeg').value), en = parseFloat($('irisEnd').value);
+  const msg = $('irisMsg');
+  if (!inv){ msg.textContent = 'Type an INVENTORY id'; return; }
+  const lo = isNaN(b) ? null : Math.min(b, isNaN(en) ? b : en), hi = isNaN(en) ? (isNaN(b) ? null : b) : Math.max(isNaN(b) ? en : b, en);
+  let where = `INVENTORY='${inv.replace(/'/g, "''")}'`;
+  if (lo != null) where += lo === hi ? ` AND BEG_STA<=${lo} AND END_STA>=${lo}` : ` AND END_STA>${lo} AND BEG_STA<${hi}`;
+  msg.textContent = 'Looking up…';
+  let feats;
+  try { feats = await irisQuery({where, orderByFields: 'BEG_STA', resultRecordCount: '2000'}); }
+  catch(err){ msg.textContent = "Couldn't reach IDOT's roadway service"; return; }
+  if (!feats.length){ msg.textContent = lo == null ? `No IRIS section found for ${inv}` : `No IRIS section of ${inv} covers stations ${sta(lo)} to ${sta(hi)}`; return; }
+  segLayers.forEach(g => g.clearLayers());
+  const pieces = [];
+  for (const f of feats){
+    const p = f.properties, B = +p.BEG_STA, E = +p.END_STA, len = E - B;
+    const f0 = lo == null || !len ? 0 : Math.max(0, (lo - B) / len), f1 = hi == null || !len ? 1 : Math.min(1, (hi - B) / len);
+    for (const line of linesOf(f.geometry)){ const c = lo === hi && lo != null ? cutLine(line, f0, f0 + 1e-6) : cutLine(line, f0, f1); if (c.length) pieces.push(c); }
+  }
+  if (!pieces.length){ msg.textContent = 'That section has no map geometry'; return; }
+  const bounds = L.latLngBounds(pieces.flat());
+  segLayers.forEach((g, i) => {
+    g.addLayer(L.polyline(pieces, {color: '#000', weight: i ? 12 : 9, opacity: .35}));
+    g.addLayer(L.polyline(pieces, {color: '#00e5ff', weight: i ? 7 : 5, opacity: .95}));
+  });
+  // midpoint of the combined section
+  const all = pieces.flat(); const mid = L.latLng(all[Math.floor(all.length / 2)]);
+  const p0 = feats[0].properties;
+  const range = lo == null ? `${sta(feats[0].properties.BEG_STA)} to ${sta(feats[feats.length-1].properties.END_STA)}` : `${sta(lo)} to ${sta(hi)}`;
+  msg.textContent = `Found ${feats.length} IRIS section${feats.length > 1 ? 's' : ''}`;
+  roadLine.setLatLngs([]);
+  road.fitBounds(bounds, {maxZoom: 16, padding: [40, 40]});
+  show(mid, `${p0.ROAD_NAME || inv}`, `IRIS ${inv}, stations ${range}`, bounds);
+});
+
 function toggle(id, groups, maps){
   $(id).onchange = () => groups.forEach((g, i) => $(id).checked ? g.addTo(maps[i]) : g.remove());
 }
