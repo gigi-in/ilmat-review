@@ -707,6 +707,7 @@ header{position:relative}
 #wzList{max-height:150px;overflow:auto;display:grid;gap:2px}
 .wz{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;align-items:baseline;text-align:left;background:none;border:0;border-left:4px solid #f2a20c;border-radius:0;padding:4px 8px;font-size:14px}
 .wz.closed{border-left-color:#d7191c}
+.wz.done{border-left-color:#5b6b82}
 .wz:hover{background:var(--panel)}
 .wz .days{font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}
 .wz .sub{grid-column:2/4;color:var(--mute);font-size:13px}
@@ -727,7 +728,10 @@ header{position:relative}
 .ph{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
 .ph b{font-size:22px;letter-spacing:-.02em}
 .ph .dot{width:10px;height:10px;border-radius:50%}
-.ph .cap{font-size:13px;color:var(--mute);flex-basis:100%}
+.ph .cap{font-size:14px;color:var(--mute);flex-basis:100%}
+.ph .cap b{color:var(--ink)}
+.capdate{font-size:16px}
+.warn{color:#b35c00;font-weight:600}
 .ph select{padding:4px 6px;font-size:14px}
 .ph select.yr{font-size:20px;font-weight:700;padding:2px 4px;letter-spacing:-.01em}
 .m{min-height:0}
@@ -780,7 +784,7 @@ header{position:relative}
    <div class="row">
     <label><input type="checkbox" id="tgWz" checked> Work zones and closures</label>
     <label><input type="checkbox" id="tgHpms" checked> HPMS 2024 roads</label>
-    <span class="legend"><span><i style="background:#d7191c"></i>Road closed</span><span><i style="background:#f2a20c"></i>Lanes affected</span><span><i style="background:#7b3294"></i>Interstate/freeway</span><span><i style="background:#1a9fd6"></i>Arterial</span><span><i style="background:#9adf8e"></i>Collector/local</span></span>
+    <span class="legend"><span><i style="background:#d7191c"></i>Road closed</span><span><i style="background:#f2a20c"></i>Lanes affected</span><span><i style="background:#5b6b82"></i>IL completed project</span><span><i style="background:#7b3294"></i>Interstate/freeway</span><span><i style="background:#1a9fd6"></i>Arterial</span><span><i style="background:#9adf8e"></i>Collector/local</span></span>
    </div>
    <form class="row" id="irisForm" autocomplete="off">
     <span class="k">Illinois IRIS segment</span>
@@ -816,7 +820,7 @@ header{position:relative}
    </div>
    <div class="empty" id="empty"><div><strong>Click a road on the left map</strong>The click snaps to the nearest road and both years of satellite imagery open here, zoomed in on that spot.</div></div>
   </div>
-  <div class="note">Imagery: Esri World Imagery Wayback. A release date is when Esri published the mosaic; the capture date under each year is when that spot was actually photographed. If both capture dates match, Esri has no newer photo of this spot yet. Work zones come from live state DOT WZDx feeds, which hold mostly current and upcoming work, so earlier years show few zones; roads are FHWA HPMS 2024.</div>
+  <div class="note">Imagery: Esri World Imagery Wayback. A release date is when Esri published the mosaic; years and dates under each map are when that spot was actually photographed, and each year lists only photos taken that year at the clicked spot. Work zones (TX, MD, IL only) come from state WZDx feeds and, for Illinois, IDOT's construction and closure maps; they hold mostly recent and upcoming work, so earlier years show few zones; roads are FHWA HPMS 2024.</div>
  </section>
 </main>
 <script>/* @preserve
@@ -870,33 +874,40 @@ let syncing = false;
 function sync(src, dst){ src.on('move zoom', () => { if (syncing) return; syncing = true; dst.setView(src.getCenter(), src.getZoom(), {animate:false}); syncing = false; }); }
 sync(mA, mB); sync(mB, mA);
 
-function byYear(y){ return releases.filter(r => r.date.startsWith(y)).sort((a,b) => b.date.localeCompare(a.date)); }
+// Year choice goes by when the spot was photographed (capture date), not when Esri published the release.
+// After a click, every Wayback release is checked at that spot, and each distinct capture date is kept once.
+let caps = null, capNote = ['', ''], scanning = false;
+let wantA = '2024', wantB = '2025';
+function byYear(y){
+  if (caps) return caps.filter(c => c.cap.startsWith(y)).sort((a, b) => b.cap.localeCompare(a.cap));
+  return releases.filter(r => r.date.startsWith(y)).sort((a,b) => b.date.localeCompare(a.date));
+}
 function fillSelect(sel, y){
   const list = byYear(y);
-  sel.innerHTML = list.map(r => `<option value="${r.id}">Release ${esc(r.date)}</option>`).join('');
+  if (caps) sel.innerHTML = list.length ? list.map(c => `<option value="${c.id}">Photographed ${esc(c.cap)}</option>`).join('') : `<option value="">No photo from ${esc(y)}</option>`;
+  else sel.innerHTML = list.map(r => `<option value="${r.id}">Release ${esc(r.date)}</option>`).join('');
 }
 function rel(id){ return releases.find(r => r.id == id); }
-
+function capOf(id){ return caps ? caps.find(c => c.id == id) : null; }
 function setLayers(){
   const a = $('selA').value, b = $('selB').value;
   if (layA) mA.removeLayer(layA); if (layB) mB.removeLayer(layB);
   if (laySA) mS.removeLayer(laySA); if (laySB) mS.removeLayer(laySB);
-  layA = tl(a).addTo(mA); layB = tl(b).addTo(mB);
-  laySA = tl(a).addTo(mS); laySB = tl(b).addTo(mS);
-  laySB.on('load tileload', clip);
+  layA = a ? tl(a).addTo(mA) : null; layB = b ? tl(b).addTo(mB) : null;
+  laySA = a ? tl(a).addTo(mS) : null; laySB = b ? tl(b).addTo(mS) : null;
+  if (laySB) laySB.on('load tileload', clip);
   clip();
-  if (point) { lookupDates(); }
+  renderCaps();
 }
 
 // ---- swipe clipping ----
 function clip(){
-  if (!laySB || !laySB.getContainer()) return;
   const size = mS.getSize(), pct = $('range').value / 100;
   const nw = mS.containerPointToLayerPoint([0,0]);
   const se = mS.containerPointToLayerPoint(size);
   const x = mS.containerPointToLayerPoint([size.x * pct, 0]).x;
-  laySB.getContainer().style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
-  laySA.getContainer().style.clip = `rect(${nw.y}px, ${x}px, ${se.y}px, ${nw.x}px)`;
+  if (laySB && laySB.getContainer()) laySB.getContainer().style.clip = `rect(${nw.y}px, ${se.x}px, ${se.y}px, ${x}px)`;
+  if (laySA && laySA.getContainer()) laySA.getContainer().style.clip = `rect(${nw.y}px, ${x}px, ${se.y}px, ${nw.x}px)`;
   $('handle').style.left = (size.x * pct) + 'px';
 }
 mS.on('move zoom zoomend resize viewreset', clip);
@@ -918,20 +929,42 @@ async function captureFor(r, lat, lon, z){
   const resM = at.SRC_RES ?? at.SAMP_RES;
   return {date: ds, src, res: resM};
 }
-let lookupSeq = 0;
-async function lookupDates(){
-  const seq = ++lookupSeq, z = CLOSE_Z, [lat, lon] = point;
-  const items = [[$('selA'), $('capA'), $('capSA'), yrA()], [$('selB'), $('capB'), $('capSB'), yrB()]];
-  for (const [sel, cap, capS, yr] of items){
-    cap.textContent = 'Capture date: looking up…'; capS.textContent = yr + ': looking up…';
-    captureFor(rel(sel.value), lat, lon, z).then(info => {
-      if (seq !== lookupSeq) return;
-      const t = info && info.date ? `Captured ${info.date}${info.src ? ' · ' + info.src : ''}${info.res ? ' · ' + (+info.res).toFixed(2) + ' m/px' : ''}` : 'Capture date not listed for this spot';
-      cap.textContent = t; capS.textContent = yr + ': ' + t;
-    }).catch(() => { if (seq !== lookupSeq) return; cap.textContent = 'Capture date unavailable'; capS.textContent = yr + ': capture date unavailable'; });
+function capHtml(c){
+  return `Photographed <b class="capdate">${esc(c.cap)}</b>${c.src ? ' · ' + esc(c.src) : ''}${c.res ? ' · ' + esc((+c.res).toFixed(2)) + ' m/px' : ''} <span class="k">(Esri release ${esc(c.rel)})</span>`;
+}
+function renderCaps(){
+  const sides = [[$('selA'), $('capA'), $('capSA'), yrA(), 0], [$('selB'), $('capB'), $('capSB'), yrB(), 1]];
+  for (const [sel, cap, capS, yr, i] of sides){
+    let h;
+    if (!point) h = 'Pick a road to find photo dates';
+    else if (scanning) h = 'Finding photo dates at this spot…';
+    else if (caps){ const c = capOf(sel.value); h = c ? capHtml(c) : `<b>No imagery photographed in ${esc(yr)} at this spot.</b> Pick another year.`; }
+    else h = 'Photo dates unavailable here, so this list shows Esri releases';
+    if (capNote[i]) h = `<span class="warn">${esc(capNote[i])}</span> ` + h;
+    cap.innerHTML = h; capS.innerHTML = `<b>${esc(yr)}</b>: ` + h;
   }
 }
-
+let scanSeq = 0;
+async function scanCaptures(ll){
+  const seq = ++scanSeq; caps = null; scanning = true; capNote = ['', '']; renderCaps();
+  const list = releases.slice().sort((a, b) => a.date.localeCompare(b.date));
+  const out = new Array(list.length); let next = 0, done = 0;
+  const work = async () => {
+    while (next < list.length && seq === scanSeq){
+      const i = next++;
+      try { out[i] = await captureFor(list[i], ll.lat, ll.lng, CLOSE_Z); } catch(e){ out[i] = null; }
+      if (++done % 10 === 0 && seq === scanSeq){ $('capA').textContent = $('capB').textContent = `Finding photo dates at this spot… ${done}/${list.length} releases checked`; }
+    }
+  };
+  await Promise.all(Array.from({length: 8}, work));
+  if (seq !== scanSeq) return;
+  const seen = new Map();
+  list.forEach((r, i) => { const inf = out[i]; if (inf && inf.date && /^\d{4}/.test(inf.date) && !seen.has(inf.date)) seen.set(inf.date, {id: r.id, rel: r.date, cap: inf.date, src: inf.src, res: inf.res}); });
+  scanning = false;
+  caps = seen.size ? [...seen.values()] : null;
+  fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers();
+  if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq);
+}
 // ---- snapping to roads via OpenStreetMap / Overpass ----
 function nearestOnWay(geom, p){
   // equirectangular metres around p, fine at street scale
@@ -1005,48 +1038,31 @@ function show(ll, label, sub, bounds){
   if (bounds){ mA.fitBounds(bounds, {maxZoom:CLOSE_Z, padding:[30,30], animate:false}); mB.setView(mA.getCenter(), mA.getZoom(), {animate:false}); mS.fitBounds(bounds, {maxZoom:CLOSE_Z, padding:[30,30], animate:false}); }
   else { mA.setView(ll, CLOSE_Z, {animate:false}); mB.setView(ll, CLOSE_Z, {animate:false}); mS.setView(ll, CLOSE_Z, {animate:false}); }
   syncing = false;
-  clip(); lookupDates(); loadOverlays(ll);
+  clip(); loadOverlays(ll); scanCaptures(ll);
   try { history.replaceState(null, '', `#${ll.lat.toFixed(5)},${ll.lng.toFixed(5)}`); } catch(e){}
 }
 
 // ---- overlays: HPMS roads (FHWA) and WZDx work zones (state DOTs) ----
+// Work zone sources are limited to TX, MD and IL (GG's choice, Dec 2026).
 // Public WZDx feeds that need no API key, from the USDOT WZDx Feed Registry (Nov 2026).
 const WZDX = {
-  IA:['https://iowa-atms.cloud-q-free.com/api/rest/dataprism/wzdx/wzdxfeed'],
-  FL:['https://api.depot.fdot.gov/wzdx-latest'],
-  MN:['https://mn.carsprogram.org/carsapi_v1/api/wzdx'],
-  MD:['https://filter.ritis.org/wzdx_v4.1/mdot.geojson'],
-  MO:['https://traveler.modot.org/timconfig/feed/desktop/mo_wzdx.json','https://scc.ridsi-dash.com:5000/wzdx.geojson'],
-  AZ:['https://wzdxapi.aztech.org/construction'],
-  WI:['https://511wi.gov/api/wzdx'],
-  HI:['https://ai.blyncsy.io/wzdx/hidot/feed'],
-  NY:['https://511ny.org/api/wzdx'],
-  WA:['https://wzdx.wsdot.wa.gov/api/v4/WorkZoneFeed'],
-  KY:['https://storage.googleapis.com/kytc-its-2020-openrecords/public/feeds/WZDx/kytc_wzdx_v4.1.geojson'],
-  NJ:['https://smartworkzones.njit.edu/nj/wzdx'],
-  KS:['https://ks.carsprogram.org/carsapi_v1/api/wzdx'],
-  TX:['https://data.austintexas.gov/download/d9mm-cjw9'],
-  DE:['https://wzdx.e-dot.com/del_dot_feed_wzdx_v4.1.geojson'],
-  LA:['https://wzdx.e-dot.com/la_dot_d_feed_wzdx_v4.1.geojson'],
-  ID:['https://511.idaho.gov/api/wzdx'],
-  IN:['https://in.carsprogram.org/carsapi_v1/api/wzdx'],
-  NH:['https://api.dx.ne-compass.com/wzdx-latest/'], VT:['https://api.dx.ne-compass.com/wzdx-latest/'], ME:['https://api.dx.ne-compass.com/wzdx-latest/'],
-  MS:['https://api.mdottraffic.com/prod/v3/data/wzdx'],
-  ND:['https://travelfiles.dot.nd.gov/geojson_nc/wzdx_geojson.json'],
-  SD:['https://sd.cdn.iteris-atis.com/wzdx/sd_wzdx_v1.geojson']
+  MD:[['https://filter.ritis.org/wzdx_v4.1/mdot.geojson', 'Maryland DOT WZDx feed']],
+  TX:[['https://data.austintexas.gov/download/d9mm-cjw9', 'City of Austin WZDx feed']]
 };
-const KEYED = {CO:'Colorado DOT',VA:'Virginia DOT',PA:'PA Turnpike',TX:'TxDOT statewide',OH:'Ohio DOT',MI:'Michigan DOT',MA:'MassDOT',IL:'Illinois DOT and Tollway',NC:'NCDOT',OR:'Oregon DOT',CA:'SF Bay Area 511',OK:'Oklahoma DOT'};
+const COVERED = ['TX', 'MD', 'IL'];
+// IDOT's own public ArcGIS layers (no key). These keep start and end dates, some going back to 2025.
+const IDOT_ORG = 'https://services2.arcgis.com/aIrBD8yn1TDTEXoz/ArcGIS/rest/services';
+const IDOT_DATED = [
+  [IDOT_ORG + '/Road_Construction_Public/FeatureServer/2/query?where=1%3D1&outFields=*&outSR=4326&resultRecordCount=2000&f=geojson', 'IDOT road construction map'],
+  [IDOT_ORG + '/ClosureIncidents/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&resultRecordCount=2000&f=geojson', 'IDOT lane and road closures']
+];
+const IDOT_FTR = IDOT_ORG + '/For_the_Record_Highway_Improvement/FeatureServer/101/query';
 // Feeds that take a free API key in the URL. Signup links are from the USDOT WZDx Feed Registry.
 const REG = 'https://catalog.data.gov/dataset/work-zone-data-exchange-wzdx-feed-registry';
 const KEY_FEEDS = [
   {id:'il_idot', st:'IL', name:'Illinois DOT (IDOT)', url:'https://transportal.cee.wisc.edu/services/idot/wzad/cwz/01.00?api_key={key}', signup:'https://transportal.cee.wisc.edu/services/idot/wzad/cwz/api-key/'},
   {id:'il_tollway', st:'IL', name:'Illinois Tollway (optional, no public signup)', url:'https://tims2go.tollway.state.il.us/wzdx/v4.2?api_key={key}', signup:'https://www.illinoistollway.com/contact-us', linkText:'Ask the Tollway'},
-  {id:'co_cdot', st:'CO', name:'Colorado DOT', url:'https://data.cotrip.org/api/v1/wzdx?apiKey={key}', signup:REG},
-  {id:'oh_odot', st:'OH', name:'Ohio DOT (OHGO)', url:'https://publicapi.ohgo.com/api/work-zones/wzdx/4.2?api-key={key}', signup:REG},
-  {id:'tx_txdot', st:'TX', name:'TxDOT (DriveTexas)', url:'https://api.drivetexas.org/api/conditions.wzdx.geojson?key={key}', signup:REG},
-  {id:'pa_ptc', st:'PA', name:'PA Turnpike', url:'https://atms.paturnpike.com/api/WZDxWorkZoneFeed?api_key={key}', signup:REG},
-  {id:'va_vdot', st:'VA', name:'Virginia DOT (SmarterRoads)', url:'https://data.511-atis-ttrip-prod.iteriscloud.com/smarterRoads/workzone/workZoneJSON/current/workZone.json?token={key}', signup:REG},
-  {id:'ca_mtc', st:'CA', name:'SF Bay Area 511', url:'https://api.511.org/traffic/wzdx?api_key={key}', signup:REG}
+  {id:'tx_txdot', st:'TX', name:'TxDOT statewide (DriveTexas)', url:'https://api.drivetexas.org/api/conditions.wzdx.geojson?key={key}', signup:REG}
 ];
 function getKey(id){ try { return localStorage.getItem('wzkey_' + id) || ''; } catch(e){ return ''; } }
 function setKey(id, v){ try { v ? localStorage.setItem('wzkey_' + id, v) : localStorage.removeItem('wzkey_' + id); return true; } catch(e){ return false; } }
@@ -1071,7 +1087,7 @@ const overlayMaps = [road, mA, mB, mS];
 const hpmsLayers = overlayMaps.slice(1).map(m => L.layerGroup().addTo(m));
 const wzLayers = overlayMaps.map(m => L.layerGroup().addTo(m));
 const feedCache = {}, stateCache = {};
-let ovSeq = 0;
+let ovSeq = 0, lastOverlay = null;
 
 const day = 86400000;
 function parseD(s){ if (!s) return null; const d = new Date(s); return isNaN(d) ? null : d; }
@@ -1098,6 +1114,13 @@ function normWz(f){
   return {geom: f.geometry, name: names.filter(Boolean).join(' / ') || 'Unnamed road', desc: c.description || p.description || '', dir: c.direction || '',
     start, end, closed, impact: impact.replace(/-/g, ' '), status: p.event_status || c.event_status || '', type: c.event_type || p.event_type || 'work-zone'};
 }
+function normIdot(f){
+  const p = f.properties || {};
+  const ct = p.ClosureType || '', kind = p.ConstructionType || '';
+  const desc = [kind, ct, p.DetourRoute ? 'Detour: ' + p.DetourRoute : '', p.Comments, [p.NearTown, p.County].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+  return {geom: f.geometry, name: p.St_Name || p.Location || 'IDOT project', desc, dir: p.Direction || '', start: parseD(p.StartDate), end: parseD(p.EndDate),
+    closed: /full|road closed|closure/i.test(ct) && !/lane|shoulder|ramp/i.test(ct), impact: ct || kind || 'Construction', status: '', type: 'idot'};
+}
 function wzDays(w){
   const now = new Date();
   const total = w.start && w.end ? Math.max(1, Math.round((w.end - w.start) / day)) : null;
@@ -1123,41 +1146,46 @@ function wzPopup(w){
   ${esc(fmtD(w.start))} to ${esc(fmtD(w.end))}${total ? ` <b>(${total} day${total > 1 ? 's' : ''})</b>` : ''}${left != null ? `<br>${left > 0 ? left + ' day' + (left > 1 ? 's' : '') + ' left' : 'Ended'}` : ''}
   ${w.desc ? '<br>' + esc(w.desc).slice(0, 400) : ''}`;
 }
-async function loadFeed(url){
+async function loadFeed(url, norm = normWz){
   if (feedCache[url]) return feedCache[url];
   feedCache[url] = (async () => {
     const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json();
-    return (j.features || []).filter(f => f && f.geometry).map(normWz);
+    const j = await r.json(); if (j.error) throw new Error(j.error.message || 'error');
+    return (j.features || []).filter(f => f && f.geometry).map(norm);
   })();
   feedCache[url].catch(() => { delete feedCache[url]; });
   return feedCache[url];
 }
+let wzRun = 0;
 async function loadWz(ll, st, seq){
+  const run = ++wzRun;
   wzLayers.forEach(g => g.clearLayers()); $('wzList').innerHTML = '';
+  if (!COVERED.includes(st)){ $('wzStatus').textContent = `Work zones: this app is set up for ${COVERED.join(', ')} only`; return; }
   const keyedHere = KEY_FEEDS.filter(f => f.st === st);
-  const feeds = (WZDX[st] || []).concat(keyedHere.filter(f => getKey(f.id)).map(f => f.url.replace('{key}', encodeURIComponent(getKey(f.id)))));
-  if (!feeds.length){
-    $('wzStatus').textContent = st === '' ? 'Work zones: only US states are covered' :
-      keyedHere.length ? `Work zones: ${keyedHere.filter(f => !/optional/.test(f.name)).map(f => f.name).join(' and ')} needs an API key. Add it under "API keys" at the top.` :
-      KEYED[st] ? `Work zones: ${KEYED[st]} publishes a feed, but it needs a key this app can't use yet` : `Work zones: no public feed for ${st || 'this area'} in the USDOT registry`;
-    return;
-  }
-  $('wzStatus').textContent = `Work zones: loading ${st} feed…`;
-  const results = await Promise.allSettled(feeds.map(loadFeed));
-  if (seq !== ovSeq) return;
+  const sources = (WZDX[st] || []).map(([u, label]) => ({label, p: loadFeed(u)}))
+    .concat(keyedHere.filter(f => getKey(f.id)).map(f => ({label: f.name.replace(/ \(.*\)$/, ''), p: loadFeed(f.url.replace('{key}', encodeURIComponent(getKey(f.id))))})))
+    .concat(st === 'IL' ? IDOT_DATED.map(([u, label]) => ({label, p: loadFeed(u, normIdot)})) : []);
+  const missingKey = keyedHere.filter(f => !getKey(f.id) && !/optional/.test(f.name)).map(f => f.name);
+  const keyHint = missingKey.length ? ` Add a key for ${missingKey.join(' and ')} under "API keys" for more.` : '';
+  $('wzStatus').textContent = `Work zones: loading ${st} sources…`;
+  const results = await Promise.allSettled(sources.map(x => x.p));
+  if (seq !== ovSeq || run !== wzRun) return;
   const ok = results.filter(r => r.status === 'fulfilled').flatMap(r => r.value);
-  if (!ok.length && results.every(r => r.status === 'rejected')){
-    $('wzStatus').textContent = `Work zones: the ${st} feed couldn't be read from the browser (it may block outside sites)`; return;
+  const failed = sources.filter((x, i) => results[i].status === 'rejected').map(x => x.label);
+  const used = sources.filter((x, i) => results[i].status === 'fulfilled').map(x => x.label);
+  if (!used.length){
+    $('wzStatus').textContent = `Work zones: couldn't read ${failed.join(', ') || 'any source'} from the browser.` + keyHint; if (st === 'IL') loadFtr(ll, seq); return;
   }
   // Year window: started by the end of the later year, and not finished before the earlier year began
-  const ya = +yrA(), yb = +yrB();
-  const winStart = new Date(ya, 0, 1), winEnd = new Date(yb + 1, 0, 1);
+  // Window: from the earlier photo's capture date to the later photo's capture date (falls back to whole years)
+  const ya = +yrA(), yb = +yrB(), ca = capOf($('selA').value), cb = capOf($('selB').value);
+  const winStart = ca ? new Date(ca.cap + 'T00:00:00') : new Date(ya, 0, 1);
+  const winEnd = cb ? new Date(new Date(cb.cap + 'T00:00:00').getTime() + day) : new Date(yb + 1, 0, 1);
   const inYears = w => (!w.start || w.start < winEnd) && (!w.end || w.end >= winStart);
   const all = ok.filter(inYears), hidden = ok.length - all.length;
   const near = all.map(w => ({w, d: wzNear(w, ll)})).filter(x => x.d <= WZ_RADIUS_KM).sort((a, b) => (b.w.closed - a.w.closed) || a.d - b.d);
-  const win = `started by end of ${yb}, active on or after Jan 1 ${ya}`;
-  $('wzStatus').textContent = (near.length ? `Work zones within ${WZ_RADIUS_KM} km: ${near.length}` : `Work zones: none within ${WZ_RADIUS_KM} km`) + ` (${win}; live ${st} feed, ${all.length} statewide${hidden ? `, ${hidden} outside these years hidden` : ''})`;
+  const win = ca && cb ? `started by the ${cb.cap} photo, still active on or after the ${ca.cap} photo` : `started by end of ${yb}, active on or after Jan 1 ${ya}`;
+  $('wzStatus').textContent = (near.length ? `Work zones within ${WZ_RADIUS_KM} km: ${near.length}` : `Work zones: none within ${WZ_RADIUS_KM} km`) + ` (${win}; ${all.length} statewide${hidden ? `, ${hidden} outside these years hidden` : ''}). Sources: ${used.join(', ')}.` + (failed.length ? ` Couldn't read: ${failed.join(', ')}.` : '') + keyHint;
   for (const {w} of near) addWz(w);
   // also show all statewide zones on the road map so you can find them
   for (const w of all) if (!near.some(x => x.w === w)) addWz(w, true);
@@ -1168,6 +1196,24 @@ async function loadWz(ll, st, seq){
   }).join('');
   $('wzList').querySelectorAll('.wz').forEach(b => b.onclick = () => {
     const c = wzCentroid(near[+b.dataset.i].w.geom); if (!c) return;
+    syncing = true; mA.setView(c, 17); mB.setView(c, 17); syncing = false; mS.setView(c, 17);
+  });
+  if (st === 'IL') loadFtr(ll, seq);
+}
+// IDOT "For the Record": completed highway projects. The layer has no dates, so the year filter can't apply to it.
+async function loadFtr(ll, seq, run = wzRun){
+  const d = 0.02, dl = d / Math.cos(ll.lat * Math.PI / 180);
+  const qs = new URLSearchParams({where: '1=1', geometry: [ll.lng - dl, ll.lat - d, ll.lng + dl, ll.lat + d].join(','), geometryType: 'esriGeometryEnvelope', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: 'PPSProject,Route1,Route2,Location,Improvem_1,Improvem_3,ProjectTam,AwardAmoun,EstimatedC,Accomplish', outSR: '4326', f: 'geojson'});
+  let feats;
+  try { const r = await fetch(IDOT_FTR + '?' + qs); const j = await r.json(); feats = j.features || []; } catch(e){ return; }
+  if (seq !== ovSeq || run !== wzRun || !feats.length) return;
+  const rows = feats.map(f => ({f, d: wzNear({geom: f.geometry}, ll)})).sort((a, b) => a.d - b.d).slice(0, 12);
+  const html = f => { const p = f.properties; return `<b>${esc([p.Route1, p.Route2].filter(Boolean).join(' / '))}</b><br>${esc(p.Location || '')}<br>${esc(p.Improvem_1 || '')}${p.Improvem_3 ? ' · ' + esc(p.Improvem_3) : ''}<br>${esc(p.ProjectTam || '')}${p.AwardAmoun ? '<br>Awarded $' + esc(p.AwardAmoun) : ''}<br>IDOT project ${esc(p.PPSProject || '')} · completed, year not given`; };
+  for (const {f} of rows) wzLayers.forEach((g, i) => g.addLayer(L.geoJSON(f, {style: {color: '#5b6b82', weight: i ? 8 : 5, opacity: .8, dashArray: '2 8', lineCap: 'round'}}).bindPopup(html(f))));
+  const list = rows.map(({f, d}, i) => { const p = f.properties; return `<button class="wz done" data-f="${i}"><span>Completed</span><span>${esc([p.Route1, p.Route2].filter(Boolean).join(' / '))}: ${esc(p.Improvem_1 || '')}</span><span class="days">No dates</span><span class="sub">${esc(p.Location || '')} · ${d.toFixed(1)} km away${p.AwardAmoun ? ' · awarded $' + esc(p.AwardAmoun) : ''} · IDOT "For the Record" list</span></button>`; }).join('');
+  $('wzList').insertAdjacentHTML('beforeend', list);
+  $('wzList').querySelectorAll('.wz.done').forEach(b => b.onclick = () => {
+    const c = wzCentroid(rows[+b.dataset.f].f.geometry); if (!c) return;
     syncing = true; mA.setView(c, 17); mB.setView(c, 17); syncing = false; mS.setView(c, 17);
   });
 }
@@ -1233,7 +1279,7 @@ async function loadOverlays(ll){
   try { st = await stateAt(ll.lat, ll.lng); } catch(e){ st = null; }
   if (seq !== ovSeq) return;
   if (st === null){ $('wzStatus').textContent = "Work zones: couldn't tell which state this is"; $('hpmsLine').innerHTML = '<span class="k">HPMS: couldn\'t tell which state this is</span>'; return; }
-  loadHpms(ll, st, seq); loadWz(ll, st, seq);
+  lastOverlay = {ll, st}; loadHpms(ll, st, seq); loadWz(ll, st, seq);
   if (st === 'IL') loadIris(ll, seq); else { $('irisLine').hidden = true; irisLayers.forEach(g => g.clearLayers()); }
 }
 
@@ -1357,7 +1403,7 @@ function mode(swipe){
 }
 $('modePair').onclick = () => mode(false);
 $('modeSwipe').onclick = () => mode(true);
-$('selA').onchange = setLayers; $('selB').onchange = setLayers;
+
 
 // ---- search (OpenStreetMap Nominatim) ----
 $('searchForm').addEventListener('submit', async e => {
@@ -1373,27 +1419,32 @@ $('searchForm').addEventListener('submit', async e => {
 });
 
 // ---- boot ----
-function yrA(){ return $('yrA').value || '2024'; }
-function yrB(){ return $('yrB').value || '2025'; }
+function yrA(){ return $('yrA').value || wantA; }
+function yrB(){ return $('yrB').value || wantB; }
 function fillYears(){
-  const ys = [...new Set(releases.map(r => r.date.slice(0, 4)))].sort();
-  const a = $('yrA').value || '2024', b = $('yrB').value || '2025';
+  const ys = [...new Set(caps ? caps.map(c => c.cap.slice(0, 4)) : releases.map(r => r.date.slice(0, 4)))].sort();
+  const pick = w => ys.includes(w) ? w : ys.reduce((best, y) => Math.abs(y - w) < Math.abs(best - w) ? y : best, ys[0]);
+  const a = pick(wantA), b = pick(wantB);
+  capNote = [a !== wantA && caps ? `No photo from ${wantA} here, nearest is ${a}.` : '', b !== wantB && caps ? `No photo from ${wantB} here, nearest is ${b}.` : ''];
   const opt = y => `<option value="${y}">${y}</option>`;
   $('yrA').innerHTML = ys.map(opt).join(''); $('yrB').innerHTML = ys.map(opt).join('');
-  $('yrA').value = ys.includes(a) ? a : ys[Math.max(0, ys.length - 2)];
-  $('yrB').value = ys.includes(b) ? b : ys[ys.length - 1];
+  $('yrA').value = a; $('yrB').value = b;
 }
-function yearsChanged(){
-  if (+yrA() > +yrB()){ const t = $('yrA').value; $('yrA').value = $('yrB').value; $('yrB').value = t; }
-  fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB());
+function labelYears(){
   const a = yrA(), b = yrB();
   $('title').textContent = `Road imagery, ${a} vs ${b}`; $('tagA').textContent = a; $('tagB').textContent = b;
-  $('capSA').textContent = a; $('capSB').textContent = b;
-  setLayers();
-  if (point) loadOverlays(L.latLng(point[0], point[1]));
+}
+function yearsChanged(){
+  if (+$('yrA').value > +$('yrB').value){ const t = $('yrA').value; $('yrA').value = $('yrB').value; $('yrB').value = t; }
+  wantA = $('yrA').value; wantB = $('yrB').value; capNote = ['', ''];
+  fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB());
+  labelYears(); setLayers();
+  if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq);
 }
 $('yrA').onchange = yearsChanged; $('yrB').onchange = yearsChanged;
-function initSelects(){ fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); setLayers(); }
+$('selA').onchange = () => { setLayers(); if (lastOverlay) loadWz(lastOverlay.ll, lastOverlay.st, ovSeq); };
+$('selB').onchange = $('selA').onchange;
+function initSelects(){ fillYears(); fillSelect($('selA'), yrA()); fillSelect($('selB'), yrB()); labelYears(); setLayers(); }
 initSelects();
 mA.setView([40.758, -73.9855], 16); mS.setView([40.758, -73.9855], 16);
 fetch(CONFIG_URL).then(r => r.json()).then(cfg => {
