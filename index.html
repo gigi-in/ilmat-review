@@ -684,6 +684,16 @@ input[type=search]{flex:1}
 main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);min-height:0}
 #roadmap{min-height:0;border-right:1px solid var(--line)}
 #side{display:grid;grid-template-rows:auto auto 1fr auto;min-height:0}
+header{position:relative}
+#keys{position:absolute;right:16px;top:calc(100% + 6px);z-index:2000;width:min(520px,calc(100vw - 32px));background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.18);padding:14px;display:grid;gap:10px;max-height:80vh;overflow:auto}
+#keys p{margin:0}
+.k{color:var(--mute);font-size:13px}
+.krow{display:grid;gap:4px}
+.krow label{font-weight:600;font-size:14px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline}
+.krow label a{font-weight:400;font-size:13px}
+.krow input{width:100%;font-size:16px}
+.krow-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#keysSave{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 #info{border-bottom:1px solid var(--line);padding:8px 14px;display:grid;gap:6px;font-size:14px}
 #info .row{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
 #info label{display:inline-flex;gap:6px;align-items:center;font-size:14px;cursor:pointer}
@@ -743,6 +753,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);min-heigh
   <input type="search" id="q" placeholder="Go to a place or address" aria-label="Search for a place">
   <button type="submit">Go</button>
  </form>
+ <button type="button" id="keysBtn" aria-expanded="false">API keys</button>
+ <div id="keys" hidden>
+  <p class="k">Some states' work zone feeds need a free API key. Keys are saved only in this browser, on this computer.</p>
+  <div id="keyRows"></div>
+  <div class="krow-actions"><button type="button" id="keysSave">Save keys</button><button type="button" id="keysClose">Close</button><span id="keysMsg" class="k"></span></div>
+ </div>
 </header>
 <main>
  <div id="roadmap" aria-label="Road map. Click a road to compare imagery."></div>
@@ -995,6 +1011,34 @@ const WZDX = {
   SD:['https://sd.cdn.iteris-atis.com/wzdx/sd_wzdx_v1.geojson']
 };
 const KEYED = {CO:'Colorado DOT',VA:'Virginia DOT',PA:'PA Turnpike',TX:'TxDOT statewide',OH:'Ohio DOT',MI:'Michigan DOT',MA:'MassDOT',IL:'Illinois DOT and Tollway',NC:'NCDOT',OR:'Oregon DOT',CA:'SF Bay Area 511',OK:'Oklahoma DOT'};
+// Feeds that take a free API key in the URL. Signup links are from the USDOT WZDx Feed Registry.
+const REG = 'https://catalog.data.gov/dataset/work-zone-data-exchange-wzdx-feed-registry';
+const KEY_FEEDS = [
+  {id:'il_idot', st:'IL', name:'Illinois DOT (IDOT)', url:'https://wzad-idot.illinois.gov/cwz/01.00?api_key={key}', signup:'https://wzad-idot.illinois.gov/cwz/api-key/'},
+  {id:'il_tollway', st:'IL', name:'Illinois Tollway', url:'https://tims2go.tollway.state.il.us/wzdx/v4.2?api_key={key}', signup:'https://tims2go.tollway.state.il.us/'},
+  {id:'co_cdot', st:'CO', name:'Colorado DOT', url:'https://data.cotrip.org/api/v1/wzdx?apiKey={key}', signup:REG},
+  {id:'oh_odot', st:'OH', name:'Ohio DOT (OHGO)', url:'https://publicapi.ohgo.com/api/work-zones/wzdx/4.2?api-key={key}', signup:REG},
+  {id:'tx_txdot', st:'TX', name:'TxDOT (DriveTexas)', url:'https://api.drivetexas.org/api/conditions.wzdx.geojson?key={key}', signup:REG},
+  {id:'pa_ptc', st:'PA', name:'PA Turnpike', url:'https://atms.paturnpike.com/api/WZDxWorkZoneFeed?api_key={key}', signup:REG},
+  {id:'va_vdot', st:'VA', name:'Virginia DOT (SmarterRoads)', url:'https://data.511-atis-ttrip-prod.iteriscloud.com/smarterRoads/workzone/workZoneJSON/current/workZone.json?token={key}', signup:REG},
+  {id:'ca_mtc', st:'CA', name:'SF Bay Area 511', url:'https://api.511.org/traffic/wzdx?api_key={key}', signup:REG}
+];
+function getKey(id){ try { return localStorage.getItem('wzkey_' + id) || ''; } catch(e){ return ''; } }
+function setKey(id, v){ try { v ? localStorage.setItem('wzkey_' + id, v) : localStorage.removeItem('wzkey_' + id); return true; } catch(e){ return false; } }
+$('keyRows').innerHTML = KEY_FEEDS.map(f => `<div class="krow"><label for="key_${f.id}">${esc(f.name)} <a href="${f.signup}" target="_blank" rel="noopener">${f.signup === REG ? 'Find signup in registry' : 'Get a key'}</a></label><input id="key_${f.id}" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key"></div>`).join('');
+function openKeys(open){
+  $('keys').hidden = !open; $('keysBtn').setAttribute('aria-expanded', open); $('keysMsg').textContent = '';
+  if (open) KEY_FEEDS.forEach(f => { $('key_' + f.id).value = getKey(f.id); });
+}
+$('keysBtn').onclick = () => openKeys($('keys').hidden);
+$('keysClose').onclick = () => openKeys(false);
+$('keysSave').onclick = () => {
+  let ok = true;
+  KEY_FEEDS.forEach(f => { ok = setKey(f.id, $('key_' + f.id).value.trim()) && ok; });
+  for (const u in feedCache) delete feedCache[u];
+  $('keysMsg').textContent = ok ? 'Saved.' : "Couldn't save in this browser (private window?).";
+  if (point) loadOverlays(L.latLng(point[0], point[1]));
+};
 const FSYS = {1:'Interstate',2:'Freeway/expressway',3:'Principal arterial',4:'Minor arterial',5:'Major collector',6:'Minor collector',7:'Local'};
 const FCOL = f => f <= 2 ? '#7b3294' : f <= 4 ? '#1a9fd6' : '#9adf8e';
 const WZ_RADIUS_KM = 3;
@@ -1066,10 +1110,12 @@ async function loadFeed(url){
 }
 async function loadWz(ll, st, seq){
   wzLayers.forEach(g => g.clearLayers()); $('wzList').innerHTML = '';
-  const feeds = WZDX[st];
-  if (!feeds){
+  const keyedHere = KEY_FEEDS.filter(f => f.st === st);
+  const feeds = (WZDX[st] || []).concat(keyedHere.filter(f => getKey(f.id)).map(f => f.url.replace('{key}', encodeURIComponent(getKey(f.id)))));
+  if (!feeds.length){
     $('wzStatus').textContent = st === '' ? 'Work zones: only US states are covered' :
-      KEYED[st] ? `Work zones: ${KEYED[st]} publishes a feed, but it needs an API key (not added yet)` : `Work zones: no public feed for ${st || 'this area'} in the USDOT registry`;
+      keyedHere.length ? `Work zones: ${keyedHere.map(f => f.name).join(' and ')} need an API key. Add it under "API keys" at the top.` :
+      KEYED[st] ? `Work zones: ${KEYED[st]} publishes a feed, but it needs a key this app can't use yet` : `Work zones: no public feed for ${st || 'this area'} in the USDOT registry`;
     return;
   }
   $('wzStatus').textContent = `Work zones: loading ${st} feed…`;
